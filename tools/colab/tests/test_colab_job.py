@@ -73,6 +73,25 @@ class T(unittest.TestCase):
         self.assertEqual(self.got("k.txt"), "keep")
         self.assertEqual(self.vms(), {})
 
+    def test_watchdog_releases_an_abandoned_vm(self):
+        # Stands in for the module that exists on Colab machines.
+        (self.d / "google/colab").mkdir(parents=True)
+        (self.d / "google/colab/__init__.py").touch()
+        (self.d / "google/colab/runtime.py").write_text(
+            f"def unassign(): open({str(self.d / 'vms.json')!r}, 'w').write('{{}}')")
+        p = subprocess.Popen(self.args("echo started", "--poll", "60"), stdout=subprocess.PIPE, text=True,
+                             env={**self.env, "PYTHONPATH": str(self.d), "COLAB_JOB_GRACE": "2"})
+        for line in p.stdout:
+            if line.startswith("started"):
+                break
+        p.kill()
+        p.wait()
+        p.stdout.close()
+        end = time.time() + 20
+        while self.vms() and time.time() < end:
+            time.sleep(0.5)
+        self.assertEqual(self.vms(), {})
+
     def test_falls_back_to_next_cheapest_but_not_premium(self):
         r = self.run_job("true", FAKE_NO_GPU="T4")
         self.assertEqual(r.returncode, 0, r.stdout)
@@ -96,7 +115,7 @@ class T(unittest.TestCase):
     def test_unreachable_vm_is_released(self):
         r = self.run_job("true", FAKE_DEAD_ON="nvidia-smi")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("prod.colab.dev", r.stdout)
+        self.assertIn("colab.dev", r.stdout)
         self.assertEqual(self.vms(), {})
 
     def test_time_limit(self):

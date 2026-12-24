@@ -24,6 +24,7 @@ case "${1:-}" in
     rm -f "$D/colab.in" "$D/colab.out"; colab usage </dev/null ;;
   status)
     [ -f "${GROK_HOME:-$HOME/.grok}/auth.json" ] && echo "grok: signed in" || echo "grok: not signed in"
-    grep -qs oauth_token ~/.local/share/python_keyring/keyring_pass.cfg && echo "colab: signed in" || echo "colab: not signed in" ;;
+    # Ask the service; never read the credential file here.
+    timeout 60 colab usage </dev/null 2>/dev/null | grep -q balance && echo "colab: signed in" || echo "colab: not signed in" ;;
   *) sed -n 2,7p "$0"; exit 1 ;;
 esac

@@ -20,9 +20,9 @@ HERE = pathlib.Path(__file__).resolve().parent
 RECIPES = HERE / "recipes"
 STATE = pathlib.Path(os.environ.get("COLAB_JOBS_STATE", pathlib.Path.home() / ".local/state/colab-jobs"))
 COLAB = os.environ.get("COLAB_BIN", "colab")
-# (name, usable GB, compute units per hour). Google publishes no rate table; these are third-party
-# measurements from 2026 and only decide the order. The real rate is read after allocation.
-GPUS = [("T4", 15, 1.2), ("L4", 22, 1.8), ("A100", 40, 5.4), ("G4", 95, 8.8), ("H100", 80, 15.0)]
+# (name, usable GB, compute units per hour). Google publishes no rate table: T4 was measured
+# here on 2026-12-24, the rest are third-party figures. They only decide the order. The real rate is read after allocation.
+GPUS = [("T4", 15, 1.32), ("L4", 22, 1.8), ("A100", 40, 5.4), ("G4", 95, 8.8), ("H100", 80, 15.0)]
 PREMIUM = {"A100", "G4", "H100"}
 JOB = os.environ.get("COLAB_JOB_REMOTE", "/content/job")
 PART = 24 * 1024 * 1024
@@ -282,31 +282,39 @@ os.remove(f"{JOB}/xfer/o.tar")
 
 # ---------------------------------------------------------------- job
 
-LAUNCH = r'''
-open(f"{JOB}/heartbeat", "w").close()
-sh = f"""cd {JOB}/in
-export OUT={JOB}/out RECIPES={JOB}/in/_recipes PYTHONUNBUFFERED=1
-timeout --signal=TERM --kill-after=60 {SECONDS} bash _main.sh > {JOB}/log.txt 2>&1
-echo $? > {JOB}/exit.tmp; mv {JOB}/exit.tmp {JOB}/exit_code
-"""
-open(f"{JOB}/launch.sh", "w").write(sh)
-dog = f"""
-import os, time
+WATCHDOG = """import os, sys, time
+job, grace = sys.argv[1], int(sys.argv[2])
 while True:
-    time.sleep(30)
-    idle = time.time() - os.stat("{JOB}/heartbeat").st_mtime
-    if os.path.exists("{JOB}/exit_code") and idle > {GRACE}:
-        open("{JOB}/watchdog_fired", "w").close()
+    time.sleep(min(30, grace))
+    idle = time.time() - os.stat(job + "/heartbeat").st_mtime
+    if os.path.exists(job + "/exit_code") and idle > grace:
         from google.colab import runtime
         runtime.unassign()
         break
 """
-open(f"{JOB}/dog.py", "w").write(dog)
+
+# Files are passed in as values: remote() indents this code, which would break text written inline.
+LAUNCH = """
+open(f"{JOB}/heartbeat", "w").close()
+open(f"{JOB}/launch.sh", "w").write(SCRIPT)
+open(f"{JOB}/dog.py", "w").write(DOG)
 quiet = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, start_new_session=True)
 subprocess.Popen(["bash", f"{JOB}/launch.sh"], stderr=subprocess.DEVNULL, **quiet)
-subprocess.Popen([sys.executable, f"{JOB}/dog.py"], stderr=open(f"{JOB}/dog.log", "w"), **quiet)
+dog = subprocess.Popen([sys.executable, f"{JOB}/dog.py", JOB, str(GRACE)],
+                       stderr=open(f"{JOB}/dog.log", "w"), **quiet)
+time.sleep(1)
+assert dog.poll() is None, "the watchdog did not start"
 result = 1
-'''
+"""
+
+
+def launch_script(seconds):
+    return f"""cd {JOB}/in
+export OUT={JOB}/out RECIPES={JOB}/in/_recipes PYTHONUNBUFFERED=1
+timeout --signal=TERM --kill-after=60 {seconds} bash _main.sh > {JOB}/log.txt 2>&1
+echo $? > {JOB}/exit.tmp; mv {JOB}/exit.tmp {JOB}/exit_code
+"""
+
 
 POLL = '''
 os.utime(f"{JOB}/heartbeat")
@@ -419,13 +427,14 @@ p = subprocess.run("nvidia-smi --query-gpu=name,memory.total,driver_version --fo
 result = p.stdout.strip() or "no GPU" """))
         except JobError as e:
             raise JobError(f"VM allocated but not reachable, check that the network allows "
-                           f"*.prod.colab.dev: {e}") from None
+                           f"*.colab.dev: {e}") from None
         rate = usage()[1] - base_rate
         log(f"got {smi}; {rate:.2f} units/hour")
         if rate * hours > a.max_units:
             raise JobError(f"the real rate would cost {rate * hours:.2f} units, over --max-units {a.max_units}")
         upload(st, a.upload, f"set -eo pipefail\nsource _recipes/{a.recipe}.sh\n{a.cmd or 'recipe_default'}\n")
-        remote(st["name"], LAUNCH, SECONDS=int(a.max_minutes * 60), GRACE=1200)
+        remote(st["name"], LAUNCH, DOG=WATCHDOG, SCRIPT=launch_script(int(a.max_minutes * 60)),
+               GRACE=int(os.environ.get("COLAB_JOB_GRACE", 1200)))
         st["phase"] = "running"
         save_state(st)
         code = follow(st, a)

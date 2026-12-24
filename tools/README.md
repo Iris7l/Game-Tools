@@ -11,7 +11,10 @@ tools/login.sh colab-code 授权码   # 用户登录后给的一次性授权码
 ```
 
 环境的 Allowed domains 需要有：`x.ai`、`auth.x.ai`、`accounts.x.ai`、`cli-chat-proxy.grok.com`、`grok.com`、
-`colab.research.google.com`、`*.prod.colab.dev`（Colab 机器的地址，每次不同，只能用通配符，要在网页设置里手动加）。
+`api.x.ai`、`colab.research.google.com`、`*.colab.dev`（Colab 机器的地址，每次不同，只能用通配符，要在网页设置里手动加）。
+
+`api.x.ai` 只供 Grok Build 用会员登录生图和生视频。不要在 Network secrets 里给它存 key：代理会用那条 key 覆盖会员登录信息，
+生图就会报 “incorrect API key”。
 
 ## Gemini
 
@@ -57,7 +60,7 @@ tools/colab/colab_job.py cleanup --stop all
 
 | 配方 | 内容 | 最低显存 | 状态 |
 |---|---|---|---|
-| `smoke` | 只检查显卡 | 0 | 见下方测试记录 |
+| `smoke` | 只检查显卡 | 0 | 2026-12-24 在 T4 上测通，约 1 分钟，已确认释放 |
 | `blender` | Blender Cycles | 8 GB | 未在真机验证 |
 | `diffusers` | Stable Diffusion、SDXL、FLUX | 15 GB | 未在真机验证 |
 | `comfyui` | ComfyUI 工作流（API 格式） | 15 GB | 未在真机验证 |
@@ -66,9 +69,23 @@ tools/colab/colab_job.py cleanup --stop all
 
 配方只在用到时才安装。`--cmd` 在上传目录里执行，结果写到 `$OUT`。
 
-第三方测得的每小时计算单元：T4 约 1.2、L4 约 1.8、A100 约 5.4、G4 约 8.7。Google 没有公布速率表，脚本会在拿到机器后读取真实速率，超出 `--max-units` 就立刻释放。
+每小时计算单元：T4 实测 1.32；第三方测得 L4 约 1.8、A100 约 5.4、G4 约 8.7。Google 没有公布速率表，脚本会在拿到机器后读取真实速率，超出 `--max-units` 就立刻释放。
 Google AI Pro 每月含 200 个计算单元，用完退回免费档，不会自动扣费。
 
 官方 Colab MCP Server 需要在同一台机器上用浏览器打开 Colab 网页并连接 localhost，纯云端环境接不上，所以这里用命令行。
 
 故障测试（不连接 Colab）：`python3 -m unittest discover -s tools/colab/tests`
+
+## 实测记录（2026-12-24）
+
+| 项目 | 结果 |
+|---|---|
+| Gemini 问答、写代码、审查 | 通过 |
+| Gemini 生图 | 未测（收费，需先征得同意） |
+| Grok 写代码、审查（会员登录，SuperGrok） | 通过；审查约 2 分钟，不要设太短的 `--timeout` |
+| Grok 生图 | 失败：Network secrets 里无效的 `api.x.ai` key 覆盖了会员登录，删除后重测 |
+| Grok 生视频 | 未测 |
+| Colab T4 最小任务 | 通过，已确认释放 |
+| Colab 中途终止（CPU 真机） | 通过，先保存结果再释放 |
+| Colab 控制进程被强杀（CPU 真机） | `rescue` 能取回结果；没人管的机器会自行释放，但未取回的结果会丢 |
+| Blender、diffusers、ComfyUI、Trellis、动捕配方 | 未在真机验证 |

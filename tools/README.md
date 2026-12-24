@@ -83,7 +83,7 @@ Google AI Pro 每月含 200 个计算单元，用完退回免费档，不会自�
 | Gemini 问答、写代码、审查 | 通过 |
 | Gemini 生图 | 未测（收费，需先征得同意） |
 | Grok 写代码、审查（会员登录，SuperGrok） | 通过；审查约 2 分钟，不要设太短的 `--timeout` |
-| Grok 生图 | 失败：Network secrets 里无效的 `api.x.ai` key 覆盖了会员登录，删除后重测 |
+| Grok 生图（会员登录） | 通过，1280×720；Network secrets 里存有 `api.x.ai` key 时会失败 |
 | Grok 生视频 | 未测 |
 | Colab T4 最小任务 | 通过，已确认释放 |
 | Colab 中途终止（CPU 真机） | 通过，先保存结果再释放 |

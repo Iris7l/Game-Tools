@@ -1,0 +1,7 @@
+colab_out/
+__pycache__/
+.env*
+auth.json
+token.json
+keyring_pass.cfg
+sessions.json
